@@ -25,4 +25,4 @@ class TestExecutiveSummary:
 
     def test_no_data(self):
         summary = generate_executive_summary(None, None, None, None, None, None)
-        assert "No significant findings" in summary
+        assert "Insufficient evidence" in summary

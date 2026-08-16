@@ -49,7 +49,9 @@ class HTTPAnalysis:
     command_execution: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
+        all_reqs = self.get_requests + self.post_requests
         return {
+            "all_requests": all_reqs[:500],
             "get_requests": self.get_requests[:200],
             "post_requests": self.post_requests[:200],
             "hosts": sorted(set(self.hosts)),
@@ -135,8 +137,9 @@ class HTTPAnalyzer:
 
             # Extract filename from URI
             if uri:
-                path = str(uri).split("?")[0]
-                fname = path.rsplit("/", 1)[-1]
+                uri_str = str(uri) if uri is not None else ""
+                path = (uri_str or "").split("?")[0]
+                fname = (path or "").rsplit("/", 1)[-1]
                 if "." in fname and len(fname) < 100:
                     result.file_names.append(fname)
 

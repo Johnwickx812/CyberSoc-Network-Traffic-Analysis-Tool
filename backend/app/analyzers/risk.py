@@ -1,4 +1,4 @@
-"""Risk scoring engine."""
+"""Correlation-based risk scoring engine. Prevents double-counting by category mapping."""
 
 from __future__ import annotations
 
@@ -7,22 +7,6 @@ from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-RISK_WEIGHTS = {
-    "malicious_vt_hit": 40,
-    "known_malware_domain": 30,
-    "beaconing": 20,
-    "credential_exposure": 15,
-    "suspicious_download": 20,
-    "self_signed_cert": 10,
-    "expired_cert": 5,
-    "dga_domain": 25,
-    "phishing": 20,
-    "port_scan": 15,
-    "data_exfiltration": 25,
-    "webshell": 35,
-    "suspicious_attachment": 20,
-}
-
 
 @dataclass
 class RiskAssessment:
@@ -30,6 +14,7 @@ class RiskAssessment:
     classification: str
     factors: list[dict]
     explanation: str
+    breakdown: dict
 
     def to_dict(self) -> dict:
         return {
@@ -37,10 +22,13 @@ class RiskAssessment:
             "classification": self.classification,
             "factors": self.factors,
             "explanation": self.explanation,
+            "breakdown": self.breakdown,
         }
 
 
 class RiskScorer:
+    """Score based on independent risk categories, capping each to prevent double-counting."""
+
     def calculate(
         self,
         malware_findings: dict | None = None,
@@ -51,111 +39,206 @@ class RiskScorer:
         smtp_analysis: dict | None = None,
         threat_intel: dict | None = None,
     ) -> RiskAssessment:
-        score = 0.0
         factors: list[dict] = []
 
+        # Capped Categories
+        behavior_points = 0.0
+        protocol_points = 0.0
+        reputation_points = 0.0
+        correlation_points = 0.0
+
+        # 1. Behavior & Category checks
+        if malware_findings and malware_findings.get("findings"):
+            for finding in malware_findings.get("findings", []):
+                cat = str(finding.get("category", "")).lower()
+                sev = str(finding.get("severity", "")).upper()
+                conf = str(finding.get("confidence", "Low Confidence"))
+                title = str(finding.get("title", finding.get("finding", "Threat Finding")))
+
+                if any(k in cat for k in ("beacon", "c2", "cnc", "lateral", "brute", "botnet", "exfil")):
+                    p = 30.0 if sev in ("CRITICAL", "HIGH") else 20.0
+                    if p > behavior_points:
+                        behavior_points = p
+                        factors.append({
+                            "factor": "behavior_c2",
+                            "name": f"Behavior: {title}",
+                            "description": f"Command & Control / Beaconing activity detected ({sev})",
+                            "detail": f"Behavior: {title}",
+                            "evidence": f"Category: {cat}, Severity: {sev}, Confidence: {conf}",
+                            "points": p,
+                        })
+                elif any(k in cat for k in ("dns", "tunnel", "mining", "crypto", "cred", "http", "ftp", "smtp", "phish")):
+                    p = 25.0 if sev in ("CRITICAL", "HIGH") else 15.0
+                    if p > protocol_points:
+                        protocol_points = p
+                        factors.append({
+                            "factor": "protocol_anomaly",
+                            "name": f"Protocol Anomaly: {title}",
+                            "description": f"Protocol abuse or plaintext credential exposure ({sev})",
+                            "detail": f"Protocol Anomaly: {title}",
+                            "evidence": f"Category: {cat}, Severity: {sev}",
+                            "points": p,
+                        })
+                elif any(k in cat for k in ("web", "scan", "attack", "exploit", "persist", "coordinated", "lotl")):
+                    p = 20.0 if sev in ("CRITICAL", "HIGH") else 10.0
+                    if p > correlation_points:
+                        correlation_points = p
+                        factors.append({
+                            "factor": "correlation_threat",
+                            "name": f"Correlation Finding: {title}",
+                            "description": f"Reconnaissance or system exploit activity ({sev})",
+                            "detail": f"Correlation Finding: {title}",
+                            "evidence": f"Category: {cat}, Severity: {sev}",
+                            "points": p,
+                        })
+                else:
+                    p = 30.0 if sev == "CRITICAL" else (20.0 if sev == "HIGH" else (10.0 if sev == "MEDIUM" else 5.0))
+                    if p > behavior_points:
+                        behavior_points = p
+                        factors.append({
+                            "factor": "finding_severity",
+                            "name": f"Finding ({sev}): {title}",
+                            "description": f"Security finding detected: {title}",
+                            "detail": f"Finding ({sev}): {title}",
+                            "evidence": f"Severity: {sev}",
+                            "points": p,
+                        })
+
+        # 2. Protocol specific checks
+        if dns_analysis:
+            dga_count = len(dns_analysis.get("potential_dga_domains", []))
+            if dga_count >= 1:
+                p = 15.0 if dga_count >= 3 else 10.0
+                if p > protocol_points:
+                    protocol_points = p
+                    factors.append({
+                        "factor": "protocol_dga",
+                        "name": "DGA Domain Anomaly",
+                        "description": f"DGA: {dga_count} suspicious domain names queried",
+                        "detail": f"DGA: {dga_count} suspicious domains",
+                        "evidence": f"Count: {dga_count}",
+                        "points": p,
+                    })
+
+        if http_analysis and http_analysis.get("credential_transmissions"):
+            p = 25.0
+            if p > protocol_points:
+                protocol_points = p
+                factors.append({
+                    "factor": "protocol_http_creds",
+                    "name": "Plaintext HTTP Credentials",
+                    "description": "Credentials exposed in unencrypted HTTP URI parameters",
+                    "detail": "Plaintext Credentials exposed in HTTP URI",
+                    "evidence": "Unencrypted HTTP Authorization / URI query parameters",
+                    "points": p,
+                })
+
+        if ftp_analysis and ftp_analysis.get("credential_exposures"):
+            p = 25.0
+            if p > protocol_points:
+                protocol_points = p
+                factors.append({
+                    "factor": "protocol_ftp_creds",
+                    "name": "Plaintext FTP Credentials",
+                    "description": "Credentials transmitted in unencrypted FTP session",
+                    "detail": "Plaintext Credentials in FTP session",
+                    "evidence": "Unencrypted FTP USER / PASS commands",
+                    "points": p,
+                })
+
+        if smtp_analysis and smtp_analysis.get("phishing_indicators"):
+            p = 10.0
+            if p > protocol_points:
+                protocol_points = p
+                factors.append({
+                    "factor": "protocol_smtp_phish",
+                    "name": "SMTP Phishing Anomaly",
+                    "description": "Phishing keywords and suspicious headers observed in SMTP traffic",
+                    "detail": "SMTP Phishing keywords observed",
+                    "evidence": "SMTP headers & subject line keywords",
+                    "points": p,
+                })
+
+        # 3. Reputation (Max 25)
         if threat_intel:
             for ioc, result in threat_intel.get("results", {}).items():
                 if result.get("malicious"):
-                    points = RISK_WEIGHTS["malicious_vt_hit"]
-                    score += points
-                    factors.append({"factor": "malicious_vt_hit", "points": points, "detail": ioc})
+                    conf_val = result.get("confidence", 0)
+                    p = 25.0 if conf_val >= 0.5 else 15.0
+                    if p > reputation_points:
+                        reputation_points = p
+                        sources = ", ".join(s["source"] for s in result.get("sources", [])) if result.get("sources") else "Threat Intel"
+                        factors.append({
+                            "factor": "reputation_intel",
+                            "name": f"Threat Intel Hit: {ioc}",
+                            "description": f"TI hit on {ioc} via {sources}",
+                            "detail": f"TI hit on {ioc} via {sources}",
+                            "evidence": f"Confidence: {conf_val * 100:.0f}%",
+                            "points": p,
+                        })
 
-        if dns_analysis:
-            dga_count = len(dns_analysis.get("potential_dga_domains", []))
-            if dga_count:
-                points = min(RISK_WEIGHTS["dga_domain"] * min(dga_count, 3), 50)
-                score += points
-                factors.append({"factor": "dga_domain", "points": points, "detail": f"{dga_count} DGA candidates"})
+        # Cap individual category metrics to enforce strict envelope boundaries
+        behavior_score = min(behavior_points, 30.0)
+        protocol_score = min(protocol_points, 25.0)
+        reputation_score = min(reputation_points, 25.0)
+        correlation_score = min(correlation_points, 20.0)
 
-            malware_domains = len(dns_analysis.get("potential_malware_domains", []))
-            if malware_domains:
-                points = min(RISK_WEIGHTS["known_malware_domain"], 30)
-                score += points
-                factors.append({"factor": "known_malware_domain", "points": points, "detail": f"{malware_domains} suspicious domains"})
+        total_score = behavior_score + protocol_score + reputation_score + correlation_score
 
-        if http_analysis:
-            if http_analysis.get("payload_downloads"):
-                points = RISK_WEIGHTS["suspicious_download"]
-                score += points
-                factors.append({"factor": "suspicious_download", "points": points,
-                                  "detail": f"{len(http_analysis['payload_downloads'])} payload downloads"})
-            if http_analysis.get("webshell_indicators"):
-                points = RISK_WEIGHTS["webshell"]
-                score += points
-                factors.append({"factor": "webshell", "points": points,
-                                  "detail": f"{len(http_analysis['webshell_indicators'])} webshell indicators"})
-            if http_analysis.get("credential_transmissions"):
-                points = RISK_WEIGHTS["credential_exposure"]
-                score += points
-                factors.append({"factor": "credential_exposure", "points": points,
-                                  "detail": "HTTP credential patterns detected"})
+        # Baseline floor enforcement if findings exist but total_score calculated to 0
+        if malware_findings and malware_findings.get("findings") and total_score == 0.0:
+            total_score = 15.0
+            behavior_score = 15.0
+            factors.append({
+                "factor": "baseline_finding_floor",
+                "name": "Baseline Finding Risk Floor",
+                "description": "Baseline risk floor assigned for detected security findings",
+                "detail": "Baseline risk floor assigned for detected findings",
+                "evidence": f"Findings count: {len(malware_findings.get('findings', []))}",
+                "points": 15.0,
+            })
+        classification = self._classify(total_score)
 
-        if tls_analysis:
-            if tls_analysis.get("self_signed_certificates"):
-                points = RISK_WEIGHTS["self_signed_cert"]
-                score += points
-                factors.append({"factor": "self_signed_cert", "points": points, "detail": "Self-signed certificates"})
-            if tls_analysis.get("expired_certificates"):
-                points = RISK_WEIGHTS["expired_cert"]
-                score += points
-                factors.append({"factor": "expired_cert", "points": points, "detail": "Expired certificates"})
+        breakdown = {
+            "behavior": behavior_score,
+            "protocol": protocol_score,
+            "reputation": reputation_score,
+            "correlation": correlation_score,
+            "total": total_score,
+        }
 
-        if ftp_analysis and ftp_analysis.get("credential_exposures"):
-            points = RISK_WEIGHTS["credential_exposure"]
-            score += points
-            factors.append({"factor": "credential_exposure", "points": points,
-                              "detail": f"{len(ftp_analysis['credential_exposures'])} FTP credential exposures"})
-
-        if smtp_analysis:
-            if smtp_analysis.get("phishing_indicators"):
-                points = RISK_WEIGHTS["phishing"]
-                score += points
-                factors.append({"factor": "phishing", "points": points, "detail": "Phishing indicators in email"})
-            if smtp_analysis.get("suspicious_attachments"):
-                points = RISK_WEIGHTS["suspicious_attachment"]
-                score += points
-                factors.append({"factor": "suspicious_attachment", "points": points, "detail": "Suspicious email attachments"})
-
-        if malware_findings:
-            for finding in malware_findings.get("findings", []):
-                cat = finding.get("category", "")
-                conf = finding.get("confidence", "Low")
-                if cat == "beaconing" and conf in ("Medium", "High", "Critical"):
-                    points = RISK_WEIGHTS["beaconing"]
-                    score += points
-                    factors.append({"factor": "beaconing", "points": points, "detail": finding.get("description", "")})
-                elif cat == "potential_port_scanning":
-                    points = RISK_WEIGHTS["port_scan"]
-                    score += points
-                    factors.append({"factor": "port_scan", "points": points, "detail": finding.get("description", "")})
-                elif cat == "potential_data_exfiltration":
-                    points = RISK_WEIGHTS["data_exfiltration"]
-                    score += points
-                    factors.append({"factor": "data_exfiltration", "points": points, "detail": finding.get("description", "")})
-
-        score = min(score, 100)
-        classification = self._classify(score)
-        explanation = self._explain(score, classification, factors)
-
-        return RiskAssessment(score=score, classification=classification, factors=factors, explanation=explanation)
+        explanation = self._explain(total_score, classification, factors)
+        return RiskAssessment(
+            score=total_score,
+            classification=classification,
+            factors=factors,
+            explanation=explanation,
+            breakdown=breakdown
+        )
 
     @staticmethod
     def _classify(score: float) -> str:
-        if score >= 80:
+        if score >= 81:
             return "Critical"
-        if score >= 60:
+        if score >= 61:
             return "High"
-        if score >= 40:
+        if score >= 41:
             return "Medium"
-        if score >= 20:
+        if score >= 21:
             return "Low"
         return "Informational"
 
     @staticmethod
     def _explain(score: float, classification: str, factors: list[dict]) -> str:
         if not factors:
-            return "No significant risk indicators detected in this capture."
+            return (
+                "No significant risk indicators detected. "
+                "Insufficient evidence to confirm malicious activity."
+            )
         top = sorted(factors, key=lambda f: f["points"], reverse=True)[:3]
         details = "; ".join(f["detail"] for f in top)
-        return f"Risk score {score:.0f}/100 ({classification}). Primary factors: {details}."
+        return (
+            f"Risk score {score:.0f}/100 ({classification}). "
+            f"Primary contributing factors: {details}. "
+            f"Calculated using non-double-counting risk engine (Behavior, Protocol, Reputation, Correlation)."
+        )

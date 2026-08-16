@@ -12,6 +12,26 @@ async def client():
     await init_db()
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        # Register and login test user to authenticate all integration tests
+        import uuid
+        rand_id = uuid.uuid4().hex[:8]
+        username = f"user_{rand_id}"
+        email = f"user_{rand_id}@soc.local"
+        await ac.post(
+            "/api/v1/auth/register",
+            json={
+                "username": username,
+                "email": email,
+                "password": "Password123!",
+                "role": "analyst",
+            },
+        )
+        login_resp = await ac.post(
+            "/api/v1/auth/login",
+            json={"username": username, "password": "Password123!"},
+        )
+        token = login_resp.json()["access_token"]
+        ac.headers.update({"Authorization": f"Bearer {token}"})
         yield ac
 
 

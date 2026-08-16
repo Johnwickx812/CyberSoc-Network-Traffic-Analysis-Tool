@@ -29,7 +29,9 @@ class TestBeaconDetector:
         findings = detector.detect(packets)
         assert len(findings) >= 1
         assert findings[0]["dst_ip"] == "203.0.113.50"
-        assert findings[0]["confidence"] in ("Low", "Medium", "High", "Critical")
+        assert findings[0]["confidence"] in (
+            "Low Confidence", "Medium Confidence", "High Confidence",
+        )
 
     def test_no_beacon_random_traffic(self):
         detector = BeaconDetector()
@@ -48,7 +50,9 @@ class TestBeaconDetector:
             ))
         findings = detector.detect(packets)
         beacon_to_single = [f for f in findings if f["connection_count"] >= 10 and f["jitter_score"] < 0.3]
-        assert len(beacon_to_single) == 0 or all(f["confidence"] == "Low" for f in beacon_to_single)
+        assert len(beacon_to_single) == 0 or all(
+            f["confidence"] == "Low Confidence" for f in beacon_to_single
+        )
 
     def test_insufficient_connections(self):
         detector = BeaconDetector()

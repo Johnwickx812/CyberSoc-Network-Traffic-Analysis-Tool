@@ -88,22 +88,20 @@ Weighted additive model capped at 100:
 | Port scan | +15 |
 | Phishing | +20 |
 
-Classification: 0–19 Informational, 20–39 Low, 40–59 Medium, 60–79 High, 80–100 Critical.
+Classification: 0–20 Informational, 21–40 Low, 41–60 Medium, 61–80 High, 81–100 Critical.
 
 ## Threat Intelligence
 
-Pluggable provider architecture:
+Pluggable provider architecture (all optional):
 
 ```
 ThreatIntelProvider (ABC)
-├── VirusTotalProvider
-├── AbuseIPDBProvider
-├── AlienVaultOTXProvider
-├── ThreatFoxProvider (works without API key)
-└── GreyNoiseProvider
+├── VirusTotalProvider   — IP, domain, URL, hash reputation
+├── AbuseIPDBProvider    — IP abuse confidence score
+└── AlienVaultOTXProvider — Threat pulses and IOC matching
 ```
 
-Providers with missing API keys are skipped gracefully.
+Providers with missing API keys are skipped gracefully. No errors are shown to users.
 
 ## Data Flow
 

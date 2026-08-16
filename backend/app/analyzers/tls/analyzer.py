@@ -1,4 +1,4 @@
-"""TLS/HTTPS analysis module."""
+"""TLS/HTTPS analysis module. Extracts metadata and analyzes ciphers/certificates."""
 
 from __future__ import annotations
 
@@ -54,6 +54,11 @@ class TLSAnalyzer:
                 continue
 
             sni = tls.get("handshake_extensions_server_name") or tls.get("tls_handshake_extensions_server_name")
+            version = tls.get("handshake_version") or tls.get("tls_handshake_version") or tls.get("version")
+            alpn = tls.get("handshake_extensions_alpn_str") or tls.get("tls_handshake_extensions_alpn_str") or tls.get("extensions_alpn_str")
+            ja3 = tls.get("handshake_ja3") or tls.get("tls_handshake_ja3") or tls.get("ja3")
+            ja4 = tls.get("handshake_ja4") or tls.get("tls_handshake_ja4") or tls.get("ja4")
+
             if sni:
                 result.sni_list.append(str(sni))
                 result.tls_sessions.append({
@@ -62,6 +67,10 @@ class TLSAnalyzer:
                     "src": pkt.src_ip,
                     "dst": pkt.dst_ip,
                     "dst_port": pkt.dst_port,
+                    "version": str(version or "Unknown"),
+                    "alpn": str(alpn or "Unknown"),
+                    "ja3": str(ja3 or "Unknown"),
+                    "ja4": str(ja4 or "Unknown"),
                 })
 
             issuer = tls.get("handshake_certificate_issuer") or tls.get("x509af_issuer")
@@ -85,13 +94,14 @@ class TLSAnalyzer:
                     if issuer and subject and str(issuer) == str(subject):
                         result.self_signed_certificates.append({
                             **cert_info,
-                            "reason": "Issuer matches subject (self-signed)",
+                            "reason": "Self-signed certificate observed (this is an observation, not a maliciousness verdict)",
                         })
                         result.suspicious_encrypted_traffic.append({
                             "type": "self_signed_cert",
                             "subject": str(subject),
                             "src": pkt.src_ip,
                             "dst": pkt.dst_ip,
+                            "reason": "Self-signed certificate (active signal, requires correlation check)",
                         })
 
                     if not_after:
@@ -100,7 +110,7 @@ class TLSAnalyzer:
                             if expiry < datetime.utcnow():
                                 result.expired_certificates.append({
                                     **cert_info,
-                                    "reason": "Certificate has expired",
+                                    "reason": "Certificate expired",
                                 })
                         except ValueError:
                             pass
@@ -113,7 +123,7 @@ class TLSAnalyzer:
                             "cipher": cipher_str,
                             "src": pkt.src_ip,
                             "dst": pkt.dst_ip,
-                            "reason": f"Weak cipher detected: {weak}",
+                            "reason": f"Weak cipher: {weak}",
                         })
                         break
 

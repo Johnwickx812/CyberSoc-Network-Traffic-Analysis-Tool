@@ -26,12 +26,16 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = 500
     allowed_extensions: tuple[str, ...] = (".pcap", ".pcapng")
 
-    # Threat intel API keys (optional)
+    # Security
+    jwt_secret_key: str = "soc-secret-jwt-key-change-me-in-production"
+    jwt_algorithm: str = "HS256"
+    jwt_expiration_hours: int = 24
+
+    # Threat intel API keys & AI services
     virustotal_api_key: str | None = None
     abuseipdb_api_key: str | None = None
     otx_api_key: str | None = None
-    threatfox_api_key: str | None = None
-    greynoise_api_key: str | None = None
+    gemini_api_key: str | None = None
 
     # Analysis
     max_packets: int = 500_000

@@ -6,6 +6,9 @@ const COLORS: Record<string, string> = {
   Medium: 'bg-yellow-500 text-black',
   Low: 'bg-blue-500 text-white',
   Informational: 'bg-gray-500 text-white',
+  'High Confidence': 'bg-orange-500 text-white',
+  'Medium Confidence': 'bg-yellow-500 text-black',
+  'Low Confidence': 'bg-blue-500 text-white',
 }
 
 interface RiskBadgeProps {

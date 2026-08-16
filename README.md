@@ -1,58 +1,57 @@
-# SOC PCAP Analyzer
+# SOC PCAP Analyzer — Production-Grade SOC Investigation Platform
 
-A production-quality network forensics platform that automates 60–70% of a SOC analyst's PCAP investigation workflow. Upload a `.pcap` or `.pcapng` file and receive automated network analysis, IOC extraction, threat hunting, timeline generation, risk scoring, and executive reports.
+[![Python](https://img.shields.io/badge/Python-3.12+-blue)](https://python.org)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-green)](https://fastapi.tiangolo.com)
+[![React](https://img.shields.io/badge/React-19-61DAFB)](https://react.dev)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-blue)](https://www.typescriptlang.org)
+[![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
-![Python](https://img.shields.io/badge/Python-3.12+-blue)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.115-green)
-![React](https://img.shields.io/badge/React-19-61DAFB)
-![License](https://img.shields.io/badge/License-MIT-yellow)
+A persistent, evidence-driven, human-readable SOC investigation platform where cybersecurity analysts can upload PCAP files, analyze network and protocol activity, hunt for threats, annotate findings, revisit historical investigations, and generate publication-grade PDF/CSV/JSON reports.
 
-## Features
+---
 
-- **Network Overview** — Packets, bytes, protocols, hosts, conversations, top talkers
-- **Protocol Analysis** — DNS, HTTP, TLS, FTP, SMTP deep inspection
-- **IOC Extraction** — IPs, domains, URLs, emails, hashes (JSON/CSV/PDF export)
-- **Threat Hunting** — Beaconing, C2, exfiltration, port scanning, DGA detection
-- **Beacon Detection** — Periodicity-based analysis (not packet count alone)
-- **Risk Scoring** — 0–100 score with Informational → Critical classification
-- **Threat Intelligence** — Pluggable VT, AbuseIPDB, OTX, ThreatFox, GreyNoise
-- **Reporting** — Executive summary, technical report, PDF/JSON/CSV export
-- **SOC Dashboard** — Dark-mode React UI with Recharts visualizations
+## 🌟 Core Features
 
-## Architecture
+- **Persistent Investigation Model** — Every PCAP upload creates a persistent database investigation record stored safely across sessions and restarts.
+- **Role-Based Access Control & Auth** — Secure JWT authentication with bcrypt password hashing for Admin and Analyst user accounts.
+- **Global SOC Overview Dashboard** — Real-time metrics showing total investigations, today's activity, active/completed status, critical alerts, and recent threat findings.
+- **Evidence-First Threat Detection** — Automated detections for port scanning, brute-force attempts, C2 beaconing, web attacks (SQLi, XSS, Cmd Injection), LotL binaries, Stratum crypto-mining, and exfiltration.
+- **Explainable Risk Scoring** — Transparent 0–100 risk score with clear point breakdown (e.g. `+30 Malicious IP`, `+20 Port scanning`).
+- **Publication-Grade PDF Reports** — High-end ReportLab PDF generation with cover metadata, executive summary, evidence-based findings, affected hosts table, IOC table, timeline, MITRE ATT&CK mapping, and recommendations.
+- **Multi-Dataset CSV Exports** — Zipped `.zip` export bundle containing separate structured CSVs (`findings.csv`, `iocs.csv`, `connections.csv`, `dns.csv`, `http.csv`, `timeline.csv`) for Excel, Pandas, and SIEM ingestion.
+- **Indented JSON Exports** — Schema-compliant machine-readable reports.
+- **Analyst Notes & Tags** — Add timestamped notes, annotate observations, and tag investigations for quick organization.
+- **Audit Logging** — Immutable log of all user logins, uploads, analysis runs, updates, report downloads, and deletions.
+
+---
+
+## 🏗️ Architecture Overview
 
 ```
 soc-pcap-analyzer/
-├── backend/          # FastAPI + PyShark/Scapy analyzers
+├── backend/
 │   ├── app/
-│   │   ├── analyzers/    # Network, DNS, HTTP, TLS, FTP, SMTP, IOC, malware
-│   │   ├── threat_intel/ # Pluggable TI providers
-│   │   ├── reporting/    # PDF, JSON, CSV, executive summary
-│   │   ├── api/          # REST endpoints
-│   │   └── services/     # Analysis orchestration
-│   └── tests/
-├── frontend/         # React + TypeScript + TailwindCSS
-├── docker/           # Docker Compose (backend + frontend + PostgreSQL)
-├── uploads/          # PCAP storage
-└── reports/          # Generated reports
+│   │   ├── api/             # REST endpoints (auth, investigations, dashboard, audit)
+│   │   ├── analyzers/       # Streaming EK tshark & Scapy packet inspection engines
+│   │   ├── core/            # Security, JWT auth, bcrypt, path sanitization
+│   │   ├── database/        # SQLAlchemy models (User, Investigation, Finding, IOC, Notes, Audit)
+│   │   ├── reporting/       # Publication-grade PDF, CSV zip, JSON report generators
+│   │   ├── services/        # Orchestration & analysis workflow engine
+│   │   └── threat_intel/    # Pluggable Threat Intel providers
+│   └── tests/               # Pytest suite
+├── frontend/                # React 19 + TypeScript + TailwindCSS + Lucide Icons
+├── docker/                  # Docker Compose configuration (PostgreSQL + FastAPI + Vite)
+├── uploads/                 # Secure PCAP storage
+└── reports/                 # Generated PDF, CSV, and JSON reports
 ```
 
-## Quick Start
+---
 
-### Docker (Recommended)
+## 🚀 Quick Start
 
-```bash
-cd docker
-docker compose up --build
-```
+### 1. Local Setup
 
-- Frontend: http://localhost:3000
-- Backend API: http://localhost:8000
-- API Docs: http://localhost:8000/docs
-
-### Local Development
-
-**Backend:**
+**Backend Setup:**
 
 ```bash
 cd backend
@@ -60,13 +59,14 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# Requires tshark (Wireshark CLI)
-sudo apt install tshark   # Debian/Ubuntu
+# Ensure tshark is installed (optional but recommended for fast EK streaming)
+sudo apt update && sudo apt install -y tshark
 
+# Run FastAPI development server
 uvicorn app.main:app --reload --port 8000
 ```
 
-**Frontend:**
+**Frontend Setup:**
 
 ```bash
 cd frontend
@@ -74,67 +74,71 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000
+Open http://localhost:3000 in your browser.
 
-## API Endpoints
+**Default Seed Admin Credentials:**
+- **Username**: `admin`
+- **Password**: `Admin123!`
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/v1/upload` | Upload PCAP file |
-| POST | `/api/v1/analyze/{id}` | Trigger/re-trigger analysis |
-| GET | `/api/v1/report/{id}` | Full JSON report |
-| GET | `/api/v1/report/{id}/pdf` | Download PDF report |
-| GET | `/api/v1/report/{id}/csv` | Download IOC CSV |
-| GET | `/api/v1/ioc/{id}` | Extracted IOCs |
-| GET | `/api/v1/timeline/{id}` | Event timeline |
-| GET | `/api/v1/summary/{id}` | Executive summary |
-| GET | `/api/v1/dashboard/{id}` | Dashboard data |
-| GET | `/api/v1/status/{id}` | Analysis status |
+---
 
-## Threat Intelligence (Optional)
+### 2. Docker Setup
 
-Copy `.env.example` to `.env` and add API keys. The platform works fully without keys — threat intel enrichment is additive.
-
-```env
-VIRUSTOTAL_API_KEY=your_key
-ABUSEIPDB_API_KEY=your_key
-OTX_API_KEY=your_key
-GREYNOISE_API_KEY=your_key
+```bash
+cd docker
+docker compose up --build
 ```
 
-## Testing
+---
+
+## 🧪 Testing
+
+Run the full backend test suite:
 
 ```bash
 cd backend
-pip install -r requirements.txt
-pytest -v --cov=app --cov-report=term-missing
+.venv/bin/pytest -v
 ```
 
-## Documentation
+Build the frontend for production:
 
-- [Installation Guide](docs/installation.md)
-- [Docker Guide](docs/docker.md)
-- [Architecture](docs/architecture.md)
-- [Threat Hunting Methodology](docs/threat-hunting.md)
+```bash
+cd frontend
+npm run build
+```
 
-## Security
+---
 
-- Upload validation (type, size, magic bytes)
-- Path traversal prevention
-- No execution of uploaded content
-- Sanitized filenames
-- Configurable upload size limits
+## 📄 API Reference
 
-## Tech Stack
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/v1/auth/login` | Authenticate user & issue JWT token |
+| POST | `/api/v1/auth/register` | Register analyst account |
+| GET | `/api/v1/auth/me` | Current authenticated user info |
+| GET | `/api/v1/dashboard/overview` | Live global SOC overview metrics |
+| POST | `/api/v1/upload` | Upload PCAP & create persistent investigation |
+| GET | `/api/v1/investigations` | Search, filter, and list historical investigations |
+| GET | `/api/v1/investigations/{id}` | Detailed investigation view |
+| PATCH | `/api/v1/investigations/{id}` | Update title, description, or tags |
+| DELETE | `/api/v1/investigations/{id}` | Delete investigation & storage |
+| POST | `/api/v1/investigations/{id}/notes` | Add analyst note |
+| GET | `/api/v1/report/{id}/pdf` | Download publication PDF report |
+| GET | `/api/v1/report/{id}/csv` | Download multi-dataset CSV zip |
+| GET | `/api/v1/report/{id}/json` | Download indented JSON report |
+| GET | `/api/v1/audit-logs` | Retrieve system audit logs |
 
-| Layer | Technology |
-|-------|-----------|
-| Backend | Python 3.12, FastAPI, PyShark, Scapy, Pandas |
-| Frontend | React 19, TypeScript, TailwindCSS, Recharts |
-| Database | SQLite (dev), PostgreSQL (prod) |
-| Reports | ReportLab (PDF) |
-| Deployment | Docker, Docker Compose, Nginx |
+---
 
-## License
+## 🛡️ Security
 
-MIT
+- All uploaded files are validated for size limits and magic packet headers.
+- File paths are strictly sanitized to prevent path traversal attacks.
+- JWT tokens are verified on all sensitive endpoints.
+- Passwords are strictly hashed with bcrypt (never stored in plaintext).
+
+---
+
+## 📜 License
+
+Distributed under the MIT License. See [LICENSE](LICENSE) for details.
