@@ -1,4 +1,9 @@
-const API_BASE = '/api/v1'
+const rawApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
+const API_BASE = rawApiBase
+  ? rawApiBase.endsWith('/api/v1')
+    ? rawApiBase
+    : `${rawApiBase}/api/v1`
+  : '/api/v1'
 
 export function getAuthToken(): string | null {
   return localStorage.getItem('soc_token')
@@ -387,7 +392,11 @@ export async function downloadReportFile(urlPath: string, defaultFilename: strin
     headers['Authorization'] = `Bearer ${token}`
   }
 
-  const res = await fetch(urlPath.startsWith('/api') ? urlPath : `${API_BASE}${urlPath}`, { headers })
+  const resolvedUrl =
+    urlPath.startsWith('http://') || urlPath.startsWith('https://') || urlPath.startsWith('/api')
+      ? urlPath
+      : `${API_BASE}${urlPath}`
+  const res = await fetch(resolvedUrl, { headers })
   if (!res.ok) {
     throw new Error(`Download failed: ${res.statusText}`)
   }

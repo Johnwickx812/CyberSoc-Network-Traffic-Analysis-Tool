@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Download, Copy, Check, Search, Filter } from 'lucide-react'
-import { api } from '../api/client'
+import { api, downloadReportFile } from '../api/client'
 import { LoadingSpinner } from '../components/ui'
 
 interface IOCData {
@@ -75,9 +75,16 @@ export default function IOCPage() {
             {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
             Copy Category
           </button>
-          <a href={api.csvUrl(id!)} className="btn-primary">
+          <button
+            onClick={() =>
+              downloadReportFile(api.csvUrl(id!, 'iocs'), `iocs_${id}.csv`).catch((err) =>
+                alert(`Download failed: ${err.message}`),
+              )
+            }
+            className="btn-primary"
+          >
             <Download className="h-4 w-4" /> Export CSV
-          </a>
+          </button>
         </div>
       </div>
 

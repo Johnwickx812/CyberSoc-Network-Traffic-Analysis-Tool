@@ -136,35 +136,60 @@ def require_role(required_role: str):
     return _role_checker
 
 
+def utcnow_naive() -> datetime:
+    """Return current UTC datetime without tzinfo to match SQLAlchemy DateTime columns."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def sanitize_error_message(message: str, settings_obj=None) -> str:
+    """Strip internal filesystem paths from error messages returned by APIs."""
+    cfg = settings_obj or settings
+    cleaned = str(message)
+    for path_val in (cfg.upload_dir, cfg.report_dir, cfg.base_dir):
+        path_str = str(path_val.resolve())
+        if path_str in cleaned:
+            cleaned = cleaned.replace(path_str, "<server-path>")
+        raw_str = str(path_val)
+        if raw_str in cleaned:
+            cleaned = cleaned.replace(raw_str, "<server-path>")
+    return cleaned
+
+
 async def init_default_admin(session: AsyncSession) -> None:
-    """Ensure permanent admin account (admin / soc@gmail.com / Password) exists on system startup."""
+    """Ensure an initial admin account exists when configured or in local development."""
     from sqlalchemy import or_
+
+    admin_username = settings.default_admin_username.strip() or "admin"
+    admin_email = settings.default_admin_email.strip().lower() or "soc@gmail.com"
+
     result = await session.execute(
-        select(User).where(or_(User.email == "soc@gmail.com", User.username == "admin", User.username == "soc"))
-    )
-    users = result.scalars().all()
-    if not users:
-        admin_user = User(
-            id=str(uuid.uuid4()),
-            username="admin",
-            email="soc@gmail.com",
-            password_hash=hash_password("Password"),
-            role=UserRole.ADMIN.value,
-            is_active=True,
-            created_at=datetime.now(timezone.utc),
+        select(User).where(
+            or_(User.email == admin_email, User.username == admin_username, User.role == UserRole.ADMIN.value)
         )
-        session.add(admin_user)
-        await session.commit()
-        logger.info("Permanent admin user created (admin / soc@gmail.com / Password)")
-    else:
-        # Keep primary admin user updated and clean
-        main_admin = users[0]
-        main_admin.username = "admin"
-        main_admin.email = "soc@gmail.com"
-        main_admin.password_hash = hash_password("Password")
-        main_admin.role = UserRole.ADMIN.value
-        main_admin.is_active = True
-        await session.commit()
-        logger.info("Permanent admin user verified (admin / soc@gmail.com / Password)")
+    )
+    existing_admin = result.scalars().first()
+    if existing_admin:
+        logger.info("Admin user verified: %s", existing_admin.username)
+        return
+
+    admin_password = settings.default_admin_password
+    if not admin_password:
+        if settings.is_production:
+            logger.warning("DEFAULT_ADMIN_PASSWORD is not set in production; skipping default admin seeding.")
+            return
+        admin_password = "Password"
+
+    admin_user = User(
+        id=str(uuid.uuid4()),
+        username=admin_username,
+        email=admin_email,
+        password_hash=hash_password(admin_password),
+        role=UserRole.ADMIN.value,
+        is_active=True,
+        created_at=utcnow_naive(),
+    )
+    session.add(admin_user)
+    await session.commit()
+    logger.info("Initial admin user created: %s", admin_username)
 
 

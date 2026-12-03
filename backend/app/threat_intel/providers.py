@@ -239,7 +239,9 @@ class MISPProvider(ThreatIntelProvider):
         url = f"{self.misp_url.rstrip('/')}/attributes/restSearch"
         headers = {"Authorization": self.api_key, "Accept": "application/json", "Content-Type": "application/json"}
         try:
-            async with httpx.AsyncClient(timeout=10, verify=False) as client:
+            from app.config import get_settings
+            verify_ssl = get_settings().misp_verify_ssl
+            async with httpx.AsyncClient(timeout=10, verify=verify_ssl) as client:
                 resp = await client.post(url, headers=headers, json={"value": ioc})
                 if resp.status_code != 200:
                     return None

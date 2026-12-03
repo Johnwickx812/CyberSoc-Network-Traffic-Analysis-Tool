@@ -110,15 +110,16 @@ class PacketCaptureReader:
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
             bufsize=1024 * 1024,
         )
 
         app_pkt_map: dict[int, dict] = {}
+        app_proc = None
         try:
             app_cmd = ["tshark", "-r", str(self.file_path), "-Y", "dns || http || tls || ssl || ftp || smtp", "-T", "ek"]
-            app_proc = subprocess.Popen(app_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1024 * 1024)
+            app_proc = subprocess.Popen(app_cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1024 * 1024)
             if app_proc.stdout:
                 for line in app_proc.stdout:
                     l_str = line.strip()
@@ -139,10 +140,19 @@ class PacketCaptureReader:
                                 app_pkt_map[fn] = layer_data
                     except Exception:
                         continue
-            if app_proc.poll() is None:
-                app_proc.terminate()
         except Exception as exc:
             logger.debug("Filtered app layer extraction skipped: %s", exc)
+        finally:
+            if app_proc is not None:
+                if app_proc.stdout:
+                    app_proc.stdout.close()
+                if app_proc.poll() is None:
+                    app_proc.terminate()
+                try:
+                    app_proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    app_proc.kill()
+                    app_proc.wait()
 
         count = 0
         try:
@@ -224,15 +234,22 @@ class PacketCaptureReader:
                     layers=layers,
                 )
         finally:
+            if proc.stdout:
+                proc.stdout.close()
             if proc.poll() is None:
                 proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
 
     def _stream_tshark_ek(self, max_packets: int) -> Iterator[ParsedPacket]:
         cmd = ["tshark", "-r", str(self.file_path), "-T", "ek", "-x"]
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
             bufsize=1024 * 1024,
         )
@@ -360,8 +377,15 @@ class PacketCaptureReader:
 
                 yield parsed
         finally:
+            if proc.stdout:
+                proc.stdout.close()
             if proc.poll() is None:
                 proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
 
     def _stream_scapy(self, max_packets: int) -> Iterator[ParsedPacket]:
         from scapy.all import PcapReader, IP, IPv6, TCP, UDP, ICMP, Raw

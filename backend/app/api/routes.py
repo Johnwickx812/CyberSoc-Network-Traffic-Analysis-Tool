@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.core.security import get_current_user, get_optional_user, is_safe_path
+from app.core.security import get_current_user, get_optional_user, is_safe_path, utcnow_naive
 from app.core.upload_validator import UploadValidationError, validate_upload
 from app.database.models import (
     AnalystNote,
@@ -28,8 +28,24 @@ from app.database.models import (
     User,
 )
 from app.database.session import get_session
+from app.reporting.csv_export import generate_csv_export
 from app.reporting.formatters import build_export_filename, format_duration
+from app.reporting.json_export import generate_json_export
+from app.reporting.pdf import generate_pdf_report
 from app.services.analysis_service import AnalysisService
+
+ALLOWED_CSV_DATASETS = {
+    "zip",
+    "findings",
+    "iocs",
+    "timeline",
+    "connections",
+    "dns",
+    "http",
+    "tls",
+    "suricata_alerts",
+    "sigma_matches",
+}
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -81,6 +97,7 @@ async def upload_pcap(
     inv_id = str(uuid.uuid4())
     ext = Path(safe_name).suffix
     stored_name = f"{inv_id}{ext}"
+    settings.upload_dir.mkdir(parents=True, exist_ok=True)
     file_path = settings.upload_dir / stored_name
 
     if not is_safe_path(settings.upload_dir, file_path):
@@ -90,15 +107,19 @@ async def upload_pcap(
         f.write(content)
 
     service = AnalysisService(session)
-    record = await service.create_investigation(
-        filename=stored_name,
-        original_filename=safe_name,
-        file_path=str(file_path),
-        file_size=len(content),
-        title=title,
-        description=description,
-        user=current_user,
-    )
+    try:
+        record = await service.create_investigation(
+            filename=stored_name,
+            original_filename=safe_name,
+            file_path=str(file_path),
+            file_size=len(content),
+            title=title,
+            description=description,
+            user=current_user,
+        )
+    except Exception:
+        file_path.unlink(missing_ok=True)
+        raise
 
     background_tasks.add_task(_run_analysis_task, record.id)
 
@@ -455,8 +476,8 @@ async def get_soc_dashboard_overview(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    # Today start
-    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    # Today start (UTC naive to match DateTime columns in PostgreSQL & SQLite)
+    today_start = utcnow_naive().replace(hour=0, minute=0, second=0, microsecond=0)
 
     if current_user.role == "admin":
         # Total count
@@ -597,10 +618,14 @@ async def download_pdf(
         raise HTTPException(status_code=404, detail="Investigation not found")
     verify_investigation_owner(record, current_user)
 
-    pdf_path = settings.report_dir / f"report_{analysis_id}.pdf"
+    settings.report_dir.mkdir(parents=True, exist_ok=True)
+    pdf_path = settings.report_dir / f"report_{record.id}.pdf"
+    if not is_safe_path(settings.report_dir, pdf_path):
+        raise HTTPException(status_code=400, detail="Invalid report path")
+
     if not pdf_path.exists():
-        if record and record.status == "completed":
-            generate_pdf_report(analysis_id, await service._build_report_data(record), settings.report_dir)
+        if record.status == "completed":
+            generate_pdf_report(record.id, await service._build_report_data(record), settings.report_dir)
         else:
             raise HTTPException(status_code=404, detail="PDF report not yet generated")
 
@@ -615,25 +640,36 @@ async def download_csv(
     session: AsyncSession = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
+    if dataset not in ALLOWED_CSV_DATASETS:
+        raise HTTPException(status_code=400, detail="Invalid CSV dataset requested")
+
     service = AnalysisService(session)
     record = await service.get_investigation(analysis_id)
     if not record:
         raise HTTPException(status_code=404, detail="Investigation not found")
     verify_investigation_owner(record, current_user)
 
+    settings.report_dir.mkdir(parents=True, exist_ok=True)
     if dataset == "zip":
-        zip_path = settings.report_dir / f"investigation_csvs_{analysis_id}.zip"
+        zip_path = settings.report_dir / f"investigation_csvs_{record.id}.zip"
+        if not is_safe_path(settings.report_dir, zip_path):
+            raise HTTPException(status_code=400, detail="Invalid report path")
         if not zip_path.exists() and record.status == "completed":
             report_data = await service._build_report_data(record)
-            generate_csv_export(analysis_id, report_data, record.ioc_data or {}, settings.report_dir)
-        
+            generate_csv_export(record.id, report_data, record.ioc_data or {}, settings.report_dir)
+
         if zip_path.exists():
             zip_filename_std = build_export_filename(record.owner_username, record.title or record.original_filename, record.completed_at, "zip")
             return FileResponse(zip_path, filename=zip_filename_std, media_type="application/zip")
 
-    csv_path = settings.report_dir / f"{dataset}_{analysis_id}.csv"
+    csv_path = settings.report_dir / f"{dataset}_{record.id}.csv"
+    if not is_safe_path(settings.report_dir, csv_path):
+        raise HTTPException(status_code=400, detail="Invalid report path")
+    if not csv_path.exists() and record.status == "completed":
+        report_data = await service._build_report_data(record)
+        generate_csv_export(record.id, report_data, record.ioc_data or {}, settings.report_dir)
     if not csv_path.exists():
-        csv_path = settings.report_dir / f"iocs_{analysis_id}.csv"
+        csv_path = settings.report_dir / f"iocs_{record.id}.csv"
 
     if not csv_path.exists():
         raise HTTPException(status_code=404, detail="CSV dataset report not yet generated")
@@ -654,9 +690,13 @@ async def download_json(
         raise HTTPException(status_code=404, detail="Investigation not found")
     verify_investigation_owner(record, current_user)
 
-    json_path = settings.report_dir / f"report_{analysis_id}.json"
+    settings.report_dir.mkdir(parents=True, exist_ok=True)
+    json_path = settings.report_dir / f"report_{record.id}.json"
+    if not is_safe_path(settings.report_dir, json_path):
+        raise HTTPException(status_code=400, detail="Invalid report path")
+
     if not json_path.exists() and record.status == "completed":
-        generate_json_export(analysis_id, await service._build_report_data(record), settings.report_dir)
+        generate_json_export(record.id, await service._build_report_data(record), settings.report_dir)
 
     if not json_path.exists():
         raise HTTPException(status_code=404, detail="JSON report not yet generated")

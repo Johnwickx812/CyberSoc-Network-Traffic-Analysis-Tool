@@ -46,18 +46,39 @@ async def validate_upload(file: UploadFile, settings: Settings) -> tuple[str, by
     if not file.filename:
         raise UploadValidationError("No filename provided")
 
-    safe_name = sanitize_filename(file.filename)
+    try:
+        safe_name = sanitize_filename(file.filename)
+    except ValueError as exc:
+        raise UploadValidationError(str(exc)) from exc
+
     validate_extension(safe_name, settings)
 
-    content = await file.read()
     max_bytes = settings.max_upload_size_mb * 1024 * 1024
-    if len(content) == 0:
-        raise UploadValidationError("Empty file uploaded")
-    if len(content) > max_bytes:
-        raise UploadValidationError(
-            f"File exceeds maximum size of {settings.max_upload_size_mb} MB",
-            status_code=413,
-        )
+    chunk_size = 1024 * 1024  # 1 MiB
+    chunks: list[bytes] = []
+    total_size = 0
+    header_checked = False
 
-    validate_pcap_header(content[:24])
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        total_size += len(chunk)
+        if total_size > max_bytes:
+            raise UploadValidationError(
+                f"File exceeds maximum size of {settings.max_upload_size_mb} MB",
+                status_code=413,
+            )
+        chunks.append(chunk)
+        if not header_checked and total_size >= 4:
+            first_bytes = b"".join(chunks)[:24]
+            validate_pcap_header(first_bytes)
+            header_checked = True
+
+    if total_size == 0:
+        raise UploadValidationError("Empty file uploaded")
+
+    content = b"".join(chunks)
+    if not header_checked:
+        validate_pcap_header(content[:24])
     return safe_name, content

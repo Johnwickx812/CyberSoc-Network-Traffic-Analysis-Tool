@@ -27,6 +27,7 @@ from app.analyzers.timeline import TimelineGenerator
 from app.analyzers.tls import TLSAnalyzer
 from app.analyzers.correlation import CorrelationEngine
 from app.config import get_settings
+from app.core.security import sanitize_error_message, utcnow_naive
 from app.database.models import (
     AnalystNote,
     AnalysisStatus,
@@ -125,7 +126,7 @@ class AnalysisService:
             raise ValueError(f"Investigation {investigation_id} not found")
 
         record.status = AnalysisStatus.PROCESSING.value
-        record.started_at = datetime.now(timezone.utc)
+        record.started_at = utcnow_naive()
         await self.session.commit()
 
         analyzer_errors: list[dict] = []
@@ -355,7 +356,7 @@ class AnalysisService:
             record.risk_breakdown = risk_dict
             record.mitre_mapping = map_mitre_techniques(malware.get("findings", []))
             record.status = AnalysisStatus.COMPLETED.value
-            record.completed_at = datetime.now(timezone.utc)
+            record.completed_at = utcnow_naive()
             record.duration_seconds = round(time.perf_counter() - t_start, 2)
 
             # Data Integrity Validation Rule Check
@@ -407,9 +408,12 @@ class AnalysisService:
 
         except Exception as exc:
             logger.exception("Analysis pipeline failed for investigation %s", investigation_id)
-            record.status = AnalysisStatus.FAILED.value
-            record.error_message = str(exc)
-            await self.session.commit()
+            await self.session.rollback()
+            failed_record = await self.get_investigation(investigation_id)
+            if failed_record:
+                failed_record.status = AnalysisStatus.FAILED.value
+                failed_record.error_message = sanitize_error_message(str(exc), self.settings)
+                await self.session.commit()
             raise
 
     async def _persist_relational_entities(

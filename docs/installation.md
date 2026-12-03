@@ -53,7 +53,27 @@ npm run dev
 
 The dev server proxies `/api` requests to `localhost:8000`.
 
-## Production (PostgreSQL)
+## Production (Neon PostgreSQL + Render)
+
+The backend supports external **Neon PostgreSQL** databases (including Neon's pooled `-pooler` endpoints) via `POSTGRES_URL`:
+
+```env
+ENVIRONMENT=production
+JWT_SECRET_KEY=<strong-random-secret>
+POSTGRES_URL=postgresql://neondb_owner:<password>@ep-example-pooler.<region>.aws.neon.tech/neondb?sslmode=require&channel_binding=require
+CORS_ORIGINS=https://your-frontend.vercel.app
+```
+
+### Neon Pooled Connection Notes
+
+1. **Use Neon's Pooled Connection String**: In the Neon Console, copy the **Pooled connection** string (hostname containing `-pooler.<region>.aws.neon.tech`).
+2. **Automatic URL & SSL Normalization**: `POSTGRES_URL` accepts `postgres://`, `postgresql://`, or `postgresql+asyncpg://` as-is. Query parameters unsupported by `asyncpg` (such as `channel_binding=require`) are stripped automatically, and `sslmode=require` (or `.neon.tech` hosts) enables TLS via `connect_args`.
+3. **PgBouncer Transaction Pooling Compatibility**: When `-pooler.` is detected in the hostname (or `pgbouncer=true` / `POSTGRES_POOLER_MODE=true` is set), the backend automatically disables prepared statement caching (`statement_cache_size=0` and `prepared_statement_cache_size=0`) so `asyncpg` and SQLAlchemy work safely with Neon's PgBouncer pooler.
+4. **Scale-to-Zero & Pool Settings**: SQLAlchemy is configured with `pool_pre_ping=True`, `pool_recycle=240`, `pool_size=5`, and `max_overflow=10` to recover cleanly after Neon compute suspension.
+5. **Startup Table Creation**: On startup, `init_db()` runs `Base.metadata.create_all` to create all required tables automatically if they do not exist.
+6. **Render Setup**: Deploy the backend on Render using Docker (`docker/Dockerfile.backend`, context `.`) so `tshark` and `libmagic1` are installed. Do **not** provision a Render PostgreSQL database; set `POSTGRES_URL` to your Neon pooled connection string in Render's Environment Variables. Verify connectivity via `GET /health/ready`.
+
+## Local PostgreSQL (Optional)
 
 Set in `.env`:
 

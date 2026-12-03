@@ -96,7 +96,7 @@ export default function LoginPage() {
 
         <div className="text-center pt-4 border-t border-slate-800">
           <p className="text-xs text-slate-400">
-            Default Admin: <span className="font-mono text-cyan-400">admin / Password</span> (or <span className="font-mono text-cyan-400">soc@gmail.com</span>) |{' '}
+            New analyst?{' '}
             <Link to="/register" className="text-cyan-400 hover:underline">
               Create Analyst Account
             </Link>
